@@ -2,12 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>MIDI + Lyrics Generator (UTAU / Vocaloid style)</title>
+<title>MIDI + Lyrics Editor (UTAU / Vocaloid style)</title>
 <style>
   :root{
     --bg:#14161a; --panel:#1d2127; --panel2:#252a32; --line:#333a45;
-    --txt:#e6e9ef; --dim:#9aa4b2; --acc:#5cc8ff; --acc2:#ffb454;
-    --sel:#ffb454;
+    --txt:#e6e9ef; --dim:#9aa4b2; --acc:#5cc8ff; --acc2:#ffb454; --sel:#ffb454;
   }
   *{box-sizing:border-box}
   body{
@@ -44,21 +43,26 @@
   .btns{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px}
   .hint{font-size:11.5px; color:var(--dim); margin-top:6px; line-height:1.4}
   .preview{background:#0e1013; border:1px solid var(--line); border-radius:10px; overflow:hidden}
-  canvas{display:block; width:100%; height:420px; cursor:default; user-select:none}
+  canvas{display:block; width:100%; height:380px; cursor:default; touch-action:none}
   .previnfo{padding:8px 12px; border-top:1px solid var(--line); font-size:12px; color:var(--dim);
     display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; background:var(--panel)}
   .transport{display:flex; gap:8px; align-items:center; padding:10px 12px; background:var(--panel); border-top:1px solid var(--line); flex-wrap:wrap}
   .transport .time{font-family:ui-monospace,Menlo,monospace; color:var(--dim); font-size:12px}
+  .editorbar{padding:8px 12px; background:var(--panel); border-top:1px solid var(--line);
+    font-size:12px; color:var(--dim); display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap}
+  .editorbar .sel{font-family:ui-monospace,Menlo,monospace; color:var(--acc2)}
   .badge{display:inline-block; background:var(--panel2); border:1px solid var(--line); border-radius:20px;
     padding:2px 9px; font-size:11px; color:var(--dim); margin-left:6px}
   #log{font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:var(--dim);
     white-space:pre-wrap; max-height:120px; overflow:auto; margin-top:8px}
+  .kbd{display:inline-block; background:var(--panel2); border:1px solid var(--line);
+    border-radius:4px; padding:0 5px; font-family:ui-monospace,Menlo,monospace; font-size:11px; color:var(--txt)}
 </style>
 </head>
 <body>
 <header>
-  <h1>MIDI + Lyrics Generator <span class="badge">UTAU / vocal synth project</span></h1>
-  <div class="sub">Generates a melody and syllable lyrics (1 note = 1 syllable), lets you edit the MIDI roll, and exports a Standard MIDI File with Lyric events.</div>
+  <h1>MIDI + Lyrics Editor <span class="badge">UTAU / vocal synth project</span></h1>
+  <div class="sub">Generate lyrics, build a melody (1 note = 1 syllable), edit notes on the piano roll, export a Standard MIDI File with Lyric events.</div>
 </header>
 
 <div class="wrap">
@@ -80,15 +84,6 @@
     <select id="kanaMode">
       <option value="kana">Kana (hiragana)</option>
       <option value="romaji">Romaji</option>
-    </select>
-
-    <label>Text corpus (for Markov generator)</label>
-    <select id="corpus">
-      <option value="city">City / Night</option>
-      <option value="nature">Nature / Seasons</option>
-      <option value="love">Love / Longing</option>
-      <option value="dream">Dream / Journey</option>
-      <option value="melancholy">Melancholy / Rain</option>
     </select>
 
     <div class="row3">
@@ -150,10 +145,12 @@
     <textarea id="userText" placeholder="ko ko ro no na ka de&#10;a a i u e o&#10;..."></textarea>
 
     <div class="btns">
-      <button class="gen" id="btnGen">Generate (Markov)</button>
+      <button class="gen" id="btnGen1">Generate: Markov (2-gram)</button>
+      <button class="gen" id="btnGen2">Generate: N-gram (3)</button>
+      <button class="gen" id="btnGen3">Generate: Templates</button>
       <button id="btnClear">Clear</button>
     </div>
-    <div class="hint">The generator uses syllable-level Markov chains trained on the selected corpus (or your text), then turns the result into syllables for the notes.</div>
+    <div class="hint">Markov (order 2) — random syllable chains. N-gram (order 3) — tighter, more repetitive. Templates — fixed A-B-A-B phrase patterns.</div>
     <div id="log"></div>
 
     <div class="btns">
@@ -165,7 +162,7 @@
   <!-- ================= RIGHT PANEL ================= -->
   <div>
     <div class="preview">
-      <canvas id="cv" width="1200" height="420"></canvas>
+      <canvas id="cv" width="1200" height="380"></canvas>
       <div class="previnfo">
         <span id="infoNotes">Notes: 0</span>
         <span id="infoDur">Duration: 0.0 s</span>
@@ -176,7 +173,10 @@
         <button id="btnStop">■ Stop</button>
         <button id="btnSave">💾 Save as MIDI</button>
         <span class="time" id="time">0.00 / 0.00</span>
-        <span class="hint" style="margin-left:auto">Drag = move · Right edge = resize · Double-click = delete</span>
+      </div>
+      <div class="editorbar">
+        <span>Editor: <span class="kbd">drag</span> move · <span class="kbd">drag right edge</span> resize · <span class="kbd">double-click</span> add · <span class="kbd">right-click</span> delete · <span class="kbd">click</span> select</span>
+        <span class="sel" id="selInfo">No note selected</span>
       </div>
     </div>
   </div>
@@ -347,83 +347,22 @@ function textToSyllableLines(text, mode, splitWords){
 }
 
 /* =========================================================================
-   3. CORPORA + MARKOV / N-GRAM GENERATOR
+   3. TEXT GENERATORS (Markov / N-gram / Templates)
    ========================================================================= */
-const CORPORA = {
-  city: `
+const DEFAULT_CORPUS_ROMAJI = `
 ko ko ro no na ka de
 a a i u e o
-ne o n no hi ka ri
-yo ru no ma chi ka do
-a me no o to ga
-shi zu ka ni hi bi ku
 ki mi no ko e ga
-to o ku ki ko e ru
-hi ka ri no na ka
-ku ra ya mi no na ka
-ko ko ni i ru yo
-tsu na i de i te
-ha na sa na i de
-o o ki na ko e de
-shi zu ka na yo ru
-a ka ru i mi chi
-to mo ni a ru ku
-ko ko ro no o to
-u ta o ki ku
-ma chi no a ka ri
-`.trim(),
-
-  nature: `
-ha ru no ka ze ni
-na tsu no hi za shi
-a ki no yo ru ni
-fu yu no shi zu ku
+to o ku hi bi ku
+ya sa shi i ki o ku
 so ra no shi ta de
 ha na ga sa ku yo
 yu me no na ka de
 wa ta shi wa u ta u
-ki mi no ko e ga
-to o ku hi bi ku
-ya sa shi i ki o ku
-so ra no a o sa
-ha na no i ro wa
-ka ze ni na bi ku
-mi zu no o to ga
-yu ki no shi zu ku
-tsu ki no hi ka ri
-ho shi no ma ba ta ki
-mo ri no shi zu ku
-u mi no na mi o to
-`.trim(),
-
-  love: `
-ki mi no ko e ga
-ko ko ro no na ka de
-a i shi te i ru
-ha na sa na i de
-tsu na i de i te
-o o ki na ko e de
-shi zu ka na yo ru
-a ka ru i mi chi
-to mo ni a ru ku
-wa ta shi wa u ta u
-ko ko ro no o to
-yu me no na ka de
-hi ka ri no na ka
-ku ra ya mi no na ka
-ko ko ni i ru yo
 ha ru no ka ze ni
 na tsu no hi za shi
 a ki no yo ru ni
 fu yu no shi zu ku
-u ta o ki ku
-`.trim(),
-
-  dream: `
-yu me no na ka de
-to o ku hi bi ku
-ko ko ro no o to
-wa ta shi wa u ta u
 hi ka ri no na ka
 ku ra ya mi no na ka
 ko ko ni i ru yo
@@ -433,52 +372,22 @@ o o ki na ko e de
 shi zu ka na yo ru
 a ka ru i mi chi
 to mo ni a ru ku
-so ra no shi ta de
-ha na ga sa ku yo
-a a i u e o
-ki mi no ko e ga
-ha ru no ka ze ni
-na tsu no hi za shi
+ko ko ro no o to
 u ta o ki ku
-`.trim(),
-
-  melancholy: `
-a me no o to ga
-shi zu ka ni hi bi ku
-yo ru no ma chi ka do
-ne o n no hi ka ri
-ha na no i ro wa
-ka ze ni na bi ku
-mi zu no o to ga
-yu ki no shi zu ku
-tsu ki no hi ka ri
-ho shi no ma ba ta ki
-mo ri no shi zu ku
-u mi no na mi o to
-so ra no a o sa
-ya sa shi i ki o ku
-to o ku hi bi ku
-ko ko ro no na ka de
-wa ta shi wa u ta u
-shi zu ka na yo ru
-a ka ru i mi chi
-u ta o ki ku
-`.trim()
-};
+`.trim();
 
 function corpusToFormat(corpus, mode){
   if (mode === 'romaji') return corpus;
   const tokens = corpus.split(/\s+/).filter(Boolean);
   const converted = tokens.map(tok => {
     if (/[\u3040-\u309F]/.test(tok)) return tok;
-    const parts = romajiSyllables(tok);
-    return parts.map(p => romajiToKana(p)).join('');
+    return romajiSyllables(tok).map(p => romajiToKana(p)).join('');
   });
   return converted.join(' ');
 }
 
-function buildMarkovModel(text, n){
-  const tokens = text.split(/\s+/).filter(Boolean);
+/* --- Markov / N-gram generic builder --- */
+function buildMarkovModel(tokens, n){
   const model = new Map();
   for (let i = 0; i + n < tokens.length; i++){
     const key = tokens.slice(i, i+n).join(' ');
@@ -489,36 +398,77 @@ function buildMarkovModel(text, n){
   return { model, n, tokens };
 }
 
-function sampleMarkov(model, n, maxLen, rnd){
-  const tokens = model.tokens;
+function sampleMarkov(m, maxLen, rnd){
+  const n = m.n;
+  const tokens = m.tokens;
   if (tokens.length <= n) return tokens.slice();
   let idx = Math.floor(rnd() * (tokens.length - n));
   let out = tokens.slice(idx, idx+n);
   let guard = 0;
-  while (out.length < maxLen && guard < maxLen*4){
+  while (out.length < maxLen && guard < maxLen*6){
     guard++;
     const key = out.slice(-n).join(' ');
-    const opts = model.model.get(key);
+    const opts = m.model.get(key);
     if (!opts || opts.length === 0) break;
     out.push(opts[Math.floor(rnd() * opts.length)]);
   }
   return out;
 }
 
-function generatePoem(corpus, linesCount, mode){
+/* Generic Markov/N-gram generator: order = 2 or 3 */
+function generatePoemNGram(corpus, linesCount, mode, order){
   const formatted = corpusToFormat(corpus, mode);
-  const m = buildMarkovModel(formatted, 2);
+  const tokens = formatted.split(/\s+/).filter(Boolean);
+  const m = buildMarkovModel(tokens, order);
   const lines = [];
   for (let i = 0; i < linesCount; i++){
     const len = 5 + Math.floor(Math.random()*4);
-    let tokens = sampleMarkov(m, 2, len, Math.random);
-    if (tokens.length < 3) tokens = sampleMarkov(m, 1, len, Math.random);
-    while (tokens.length < 3){
-      tokens.push(m.tokens[Math.floor(Math.random()*m.tokens.length)]);
+    let tokensOut = sampleMarkov(m, len, Math.random);
+    if (tokensOut.length < 3) tokensOut = sampleMarkov(m, len, Math.random);
+    while (tokensOut.length < 3){
+      tokensOut.push(m.tokens[Math.floor(Math.random()*m.tokens.length)]);
     }
-    lines.push(tokens.slice(0, len).join(' '));
+    lines.push(tokensOut.slice(0, len).join(' '));
   }
   return lines.join('\n');
+}
+
+/* --- Template-based generator (A-B-A-B) --- */
+const TEMPLATE_FRAGMENTS_ROMAJI = [
+  'ko ko ro no na ka de',
+  'ki mi no ko e ga',
+  'so ra no shi ta de',
+  'yu me no na ka de',
+  'ha ru no ka ze ni',
+  'na tsu no hi za shi',
+  'a ki no yo ru ni',
+  'fu yu no shi zu ku',
+  'hi ka ri no na ka',
+  'ku ra ya mi no na ka',
+  'wa ta shi wa u ta u',
+  'to o ku hi bi ku'
+];
+
+function generatePoemTemplates(corpus, linesCount, mode){
+  // Use user's corpus if it has at least 4 distinct lines; otherwise built-in fragments.
+  const src = (corpus && corpus.trim()) ? corpus.trim() : DEFAULT_CORPUS_ROMAJI;
+  const formatted = corpusToFormat(src, mode);
+  const lines = formatted.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  let pool = lines.length >= 4 ? lines : TEMPLATE_FRAGMENTS_ROMAJI.map(l => {
+    return mode === 'kana' ? corpusToFormat(l, 'kana') : l;
+  });
+
+  // Normalize syllable count target: pick lines that roughly match 5..8 syllables
+  const out = [];
+  let a = null, b = null;
+  for (let i = 0; i < linesCount; i++){
+    const phrasePos = i % 4;
+    if (phrasePos === 0){ a = pool[Math.floor(Math.random()*pool.length)]; out.push(a); }
+    else if (phrasePos === 1){ b = pool[Math.floor(Math.random()*pool.length)]; out.push(b); }
+    else if (phrasePos === 2){ out.push(a); }
+    else { out.push(b); }
+  }
+  return out.join('\n');
 }
 
 /* =========================================================================
@@ -553,7 +503,8 @@ function generateMelody(syllableLines, params){
         startBeats: t,
         durBeats,
         lyric: syls[si],
-        line: li
+        line: li,
+        sel: false
       });
       t += durBeats;
       phrasePos++;
@@ -590,7 +541,7 @@ function writeMidi(notes, bpm){
   for (const n of notes){
     const startTick = Math.round(n.startBeats * PPQ);
     const durTick = Math.max(1, Math.round(n.durBeats * PPQ));
-    const lyricBytes = utf8Bytes(n.lyric || '');
+    const lyricBytes = utf8Bytes(n.lyric);
     events.push({
       tick: startTick, order: 0,
       bytes: [0xFF, 0x05, ...varlen(lyricBytes.length), ...lyricBytes]
@@ -623,6 +574,14 @@ let audioCtx = null;
 let isPlaying = false;
 let animFrame = null;
 let startTime = 0;
+let state = {
+  notes: [],
+  totalBeats: 0,
+  beatSec: 0.6,
+  bpm: 100,
+  params: null,
+  scale: []
+};
 
 function ensureCtx(){
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -663,8 +622,6 @@ function stopPlayback(){
   if (animFrame) cancelAnimationFrame(animFrame);
 }
 
-let state = { notes: [], totalBeats: 0, beatSec: 0.6, bpm: 100, selected: -1 };
-
 function play(){
   if (isPlaying) { stopPlayback(); return; }
   if (!state.notes.length) return;
@@ -686,7 +643,7 @@ function play(){
     const now = ctx.currentTime - t0;
     document.getElementById('time').textContent =
       `${Math.max(0,Math.min(totalSec,now)).toFixed(2)} / ${totalSec.toFixed(2)}`;
-    drawPreview(now);
+    drawEditor(now);
     if (now < totalSec){
       animFrame = requestAnimationFrame(tick);
     } else {
@@ -698,55 +655,71 @@ function play(){
 }
 
 /* =========================================================================
-   7. EDITABLE CANVAS ROLL
+   7. MIDI EDITOR CANVAS
    ========================================================================= */
 const cv = document.getElementById('cv');
 const ctx2d = cv.getContext('2d');
 
-const PAD_L = 46, PAD_R = 14, PAD_T = 14, PAD_B = 30;
-
-let layout = {
-  xPerBeat: 1, yPerMidi: 1, minMidi: 48, maxMidi: 72,
-  plotW: 1, plotH: 1, W: 1, H: 1
+let view = {
+  padL: 46, padR: 14, padT: 14, padB: 30,
+  W: 1200, H: 380,
+  xPerBeat: 1, yPerMidi: 1,
+  minMidi: 48, maxMidi: 72,
+  beats: 32,
+  grab: null,        // { type:'move'|'resize', note, offBeats, offMidi }
+  hover: null,
+  lastMouse: null
 };
 
 function resizeCanvas(){
   const r = cv.getBoundingClientRect();
   cv.width = Math.max(600, Math.floor(r.width * devicePixelRatio));
-  cv.height = Math.floor(420 * devicePixelRatio);
+  cv.height = Math.floor(380 * devicePixelRatio);
   ctx2d.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-  drawPreview(0);
+  drawEditor(0);
 }
 
-function computeLayout(){
+function recomputeView(){
   const W = cv.width / devicePixelRatio;
   const H = cv.height / devicePixelRatio;
-  const beats = Math.max(1, state.totalBeats);
-  let minMidi, maxMidi;
-  if (state.notes.length){
-    minMidi = Math.min(...state.notes.map(n=>n.midi)) - 2;
-    maxMidi = Math.max(...state.notes.map(n=>n.midi)) + 2;
+  view.W = W; view.H = H;
+  const beats = Math.max(4, state.totalBeats + 2);
+  view.beats = beats;
+  const notes = state.notes;
+  const padL = view.padL, padR = view.padR, padT = view.padT, padB = view.padB;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  view.xPerBeat = plotW / beats;
+  if (notes.length){
+    const lo = Math.min(...notes.map(n=>n.midi)) - 2;
+    const hi = Math.max(...notes.map(n=>n.midi)) + 2;
+    view.minMidi = lo;
+    view.maxMidi = hi;
   } else {
-    minMidi = 48; maxMidi = 72;
+    view.minMidi = 48; view.maxMidi = 72;
   }
-  const plotW = W - PAD_L - PAD_R;
-  const plotH = H - PAD_T - PAD_B;
-  layout = {
-    W, H, minMidi, maxMidi,
-    plotW, plotH,
-    xPerBeat: plotW / beats,
-    yPerMidi: plotH / (maxMidi - minMidi)
-  };
+  view.yPerMidi = plotH / Math.max(1, view.maxMidi - view.minMidi);
 }
 
-function beatToX(b){ return PAD_L + b * layout.xPerBeat; }
-function midiToY(m){ return PAD_T + layout.plotH - (m - layout.minMidi) * layout.yPerMidi; }
-function xToBeat(x){ return (x - PAD_L) / layout.xPerBeat; }
-function yToMidi(y){ return layout.minMidi + (PAD_T + layout.plotH - y) / layout.yPerMidi; }
+function beatToX(b){ return view.padL + b * view.xPerBeat; }
+function xToBeat(x){ return (x - view.padL) / view.xPerBeat; }
+function midiToY(m){ return view.padT + (view.H - view.padT - view.padB) - (m - view.minMidi) * view.yPerMidi; }
+function yToMidi(y){ return view.minMidi + ((view.H - view.padT - view.padB) - (y - view.padT)) / view.yPerMidi; }
 
-function drawPreview(playheadSec){
-  computeLayout();
-  const { W, H } = layout;
+function snapBeat(b){ return Math.round(b * 4) / 4; }
+function snapToScale(midi){
+  const sc = state.scale;
+  if (!sc || !sc.length) return Math.round(midi);
+  let best = sc[0], bestD = Infinity;
+  for (const m of sc){
+    const d = Math.abs(m - midi);
+    if (d < bestD){ bestD = d; best = m; }
+  }
+  return best;
+}
+
+function drawEditor(playheadSec){
+  const W = view.W, H = view.H;
   ctx2d.clearRect(0,0,W,H);
   ctx2d.fillStyle = '#0e1013';
   ctx2d.fillRect(0,0,W,H);
@@ -754,73 +727,239 @@ function drawPreview(playheadSec){
   if (!state.notes.length){
     ctx2d.fillStyle = '#3a4250';
     ctx2d.font = '14px system-ui';
-    ctx2d.fillText('Press "Build project"', 20, 30);
+    ctx2d.fillText('Press "Build project" to generate notes', 20, 30);
     return;
   }
 
-  const beats = Math.max(1, state.totalBeats);
+  const padL = view.padL, padR = view.padR, padT = view.padT, padB = view.padB;
+  const beats = view.beats;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
-  // vertical grid
+  // grid beats
   ctx2d.strokeStyle = '#1b2028';
   ctx2d.lineWidth = 1;
   for (let b = 0; b <= beats; b++){
     const x = beatToX(b);
-    ctx2d.beginPath(); ctx2d.moveTo(x, PAD_T); ctx2d.lineTo(x, H - PAD_B); ctx2d.stroke();
+    ctx2d.beginPath(); ctx2d.moveTo(x, padT); ctx2d.lineTo(x, H - padB); ctx2d.stroke();
   }
-  // horizontal grid
-  for (let m = layout.minMidi; m <= layout.maxMidi; m++){
+  // horizontal pitch lines
+  for (let m = view.minMidi; m <= view.maxMidi; m++){
     const y = midiToY(m);
     ctx2d.strokeStyle = (m % 12 === 0) ? '#26303c' : '#171c24';
-    ctx2d.beginPath(); ctx2d.moveTo(PAD_L, y); ctx2d.lineTo(W - PAD_R, y); ctx2d.stroke();
+    ctx2d.beginPath(); ctx2d.moveTo(padL, y); ctx2d.lineTo(W - padR, y); ctx2d.stroke();
   }
 
   // notes
-  state.notes.forEach((n, idx) => {
+  for (const n of state.notes){
     const x = beatToX(n.startBeats);
-    const w = Math.max(4, n.durBeats * layout.xPerBeat - 1);
+    const w = Math.max(4, n.durBeats * view.xPerBeat - 1);
     const y = midiToY(n.midi);
-    const selected = idx === state.selected;
-    ctx2d.fillStyle = selected ? '#ffb454' : '#5cc8ff';
-    ctx2d.globalAlpha = selected ? 1 : 0.85;
+    const isSel = n === state.selectedNote;
+    const isHover = n === view.hover;
+
+    // body
+    ctx2d.fillStyle = isSel ? '#ffb454' : (isHover ? '#8ed8ff' : '#5cc8ff');
+    ctx2d.globalAlpha = 0.9;
     ctx2d.beginPath();
-    ctx2d.roundRect(x, y - 7, w, 14, 3);
+    ctx2d.roundRect(x, y - 8, w, 16, 4);
     ctx2d.fill();
     ctx2d.globalAlpha = 1;
 
-    // resize handle (right edge)
-    ctx2d.fillStyle = selected ? '#fff' : '#0e1013';
-    ctx2d.globalAlpha = 0.55;
-    ctx2d.fillRect(x + w - 4, y - 5, 2, 10);
-    ctx2d.globalAlpha = 1;
+    // border
+    ctx2d.strokeStyle = isSel ? '#fff' : '#0e1013';
+    ctx2d.lineWidth = isSel ? 1.5 : 1;
+    ctx2d.beginPath();
+    ctx2d.roundRect(x, y - 8, w, 16, 4);
+    ctx2d.stroke();
 
-    // syllable label
-    if (w > 14){
-      ctx2d.fillStyle = selected ? '#0e1013' : '#0e1013';
-      ctx2d.font = '10px ui-monospace, monospace';
-      ctx2d.fillText(n.lyric || '', x + 4, y + 3, w - 8);
-    }
-  });
+    // resize handle (right edge)
+    ctx2d.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx2d.fillRect(x + w - 4, y - 8, 3, 16);
+
+    // lyric text — always drawn, clipped to the note width
+    ctx2d.save();
+    ctx2d.beginPath();
+    ctx2d.rect(x + 2, y - 8, Math.max(0, w - 4), 16);
+    ctx2d.clip();
+    ctx2d.fillStyle = '#0e1013';
+    ctx2d.font = 'bold 10px ui-monospace, monospace';
+    ctx2d.textBaseline = 'middle';
+    ctx2d.fillText(n.lyric, x + 4, y + 1);
+    ctx2d.restore();
+  }
 
   // playhead
-  const beatPos = playheadSec / state.beatSec;
-  const px = beatToX(beatPos);
-  ctx2d.strokeStyle = '#ffb454';
-  ctx2d.lineWidth = 2;
-  ctx2d.beginPath(); ctx2d.moveTo(px, PAD_T); ctx2d.lineTo(px, H - PAD_B); ctx2d.stroke();
+  if (playheadSec > 0){
+    const beatPos = playheadSec / state.beatSec;
+    const px = beatToX(beatPos);
+    ctx2d.strokeStyle = '#ffb454';
+    ctx2d.lineWidth = 2;
+    ctx2d.beginPath(); ctx2d.moveTo(px, padT); ctx2d.lineTo(px, H - padB); ctx2d.stroke();
+  }
 
-  // axis labels
+  // labels
   ctx2d.fillStyle = '#6b7684';
   ctx2d.font = '10px ui-monospace, monospace';
-  for (let m = layout.minMidi; m <= layout.maxMidi; m += 2){
+  ctx2d.textBaseline = 'alphabetic';
+  for (let m = view.minMidi; m <= view.maxMidi; m += 2){
     const y = midiToY(m) + 3;
     ctx2d.fillText(NOTE_NAMES[m % 12] + (Math.floor(m/12) - 1), 6, y);
   }
-  for (let b = 0; b <= beats; b += Math.max(1, Math.floor(beats/10))){
+  const beatStep = Math.max(1, Math.floor(beats / 10));
+  for (let b = 0; b <= beats; b += beatStep){
     const x = beatToX(b);
     ctx2d.fillText(b + '', x - 4, H - 10);
   }
 }
 
+/* ---------- Hit testing ---------- */
+function noteRect(n){
+  const x = beatToX(n.startBeats);
+  const w = Math.max(4, n.durBeats * view.xPerBeat - 1);
+  const y = midiToY(n.midi);
+  return { x, y: y - 8, w, h: 16 };
+}
+
+function hitTest(px, py){
+  // iterate top-most (last drawn) first
+  for (let i = state.notes.length - 1; i >= 0; i--){
+    const n = state.notes[i];
+    const r = noteRect(n);
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h){
+      const onRight = px >= r.x + r.w - 6;
+      return { note: n, onRight };
+    }
+  }
+  return null;
+}
+
+/* ---------- Mouse handlers ---------- */
+function getMouse(e){
+  const r = cv.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (cv.width / devicePixelRatio) / r.width,
+    y: (e.clientY - r.top) * (cv.height / devicePixelRatio) / r.height
+  };
+}
+
+cv.addEventListener('mousedown', (e)=>{
+  if (e.button !== 0) return; // left only; right handled below
+  const { x, y } = getMouse(e);
+  const hit = hitTest(x, y);
+  if (!hit){
+    state.selectedNote = null;
+    updateSelInfo();
+    drawEditor(0);
+    return;
+  }
+  state.selectedNote = hit.note;
+  updateSelInfo();
+  const note = hit.note;
+  if (hit.onRight){
+    view.grab = { type: 'resize', note, startMouseBeat: xToBeat(x), origDur: note.durBeats };
+    cv.style.cursor = 'ew-resize';
+  } else {
+    view.grab = { type: 'move', note, offBeats: xToBeat(x) - note.startBeats, offMidi: yToMidi(y) - note.midi };
+    cv.style.cursor = 'grabbing';
+  }
+  drawEditor(0);
+});
+
+cv.addEventListener('mousemove', (e)=>{
+  const { x, y } = getMouse(e);
+  if (view.grab){
+    const g = view.grab;
+    if (g.type === 'move'){
+      const newStart = snapBeat(xToBeat(x) - g.offBeats);
+      const newMidi = snapToScale(Math.round(yToMidi(y) - g.offMidi));
+      g.note.startBeats = Math.max(0, newStart);
+      g.note.midi = newMidi;
+      state.totalBeats = Math.max(state.totalBeats, g.note.startBeats + g.note.durBeats);
+    } else if (g.type === 'resize'){
+      const curBeat = snapBeat(xToBeat(x));
+      const newDur = Math.max(0.25, curBeat - g.note.startBeats);
+      g.note.durBeats = newDur;
+      state.totalBeats = Math.max(state.totalBeats, g.note.startBeats + g.note.durBeats);
+    }
+    recomputeView();
+    updateSelInfo();
+    drawEditor(0);
+    return;
+  }
+  const hit = hitTest(x, y);
+  view.hover = hit ? hit.note : null;
+  cv.style.cursor = hit ? (hit.onRight ? 'ew-resize' : 'grab') : 'default';
+  drawEditor(0);
+});
+
+function endGrab(){
+  if (!view.grab) return;
+  view.grab = null;
+  cv.style.cursor = 'default';
+  recomputeView();
+  drawEditor(0);
+}
+cv.addEventListener('mouseup', endGrab);
+cv.addEventListener('mouseleave', ()=>{ if (view.grab) endGrab(); });
+
+/* double-click: add note */
+cv.addEventListener('dblclick', (e)=>{
+  const { x, y } = getMouse(e);
+  const hit = hitTest(x, y);
+  if (hit) return; // dblclick on existing note — ignore
+  const b = Math.max(0, snapBeat(xToBeat(x)));
+  const midi = snapToScale(Math.round(yToMidi(y)));
+  const sc = state.scale || [];
+  const lyric = (sc.length ? '' : '') || 'ー';
+  state.notes.push({
+    midi, startBeats: b, durBeats: 0.5, lyric: 'a', line: 0
+  });
+  state.totalBeats = Math.max(state.totalBeats, b + 0.5);
+  recomputeView();
+  drawEditor(0);
+});
+
+/* right-click: delete */
+cv.addEventListener('contextmenu', (e)=>{
+  const { x, y } = getMouse(e);
+  const hit = hitTest(x, y);
+  if (hit){
+    e.preventDefault();
+    const i = state.notes.indexOf(hit.note);
+    if (i >= 0) state.notes.splice(i, 1);
+    if (state.selectedNote === hit.note) state.selectedNote = null;
+    recomputeView();
+    updateSelInfo();
+    drawEditor(0);
+  }
+});
+
+/* Delete key */
+window.addEventListener('keydown', (e)=>{
+  if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedNote){
+    const i = state.notes.indexOf(state.selectedNote);
+    if (i >= 0) state.notes.splice(i, 1);
+    state.selectedNote = null;
+    recomputeView();
+    updateSelInfo();
+    drawEditor(0);
+    e.preventDefault();
+  }
+});
+
+function updateSelInfo(){
+  const el = document.getElementById('selInfo');
+  const n = state.selectedNote;
+  if (!n){ el.textContent = 'No note selected'; return; }
+  const nm = NOTE_NAMES[n.midi % 12] + (Math.floor(n.midi/12) - 1);
+  el.textContent = `note: ${nm} (MIDI ${n.midi}) · syllable: "${n.lyric}" · start: ${n.startBeats.toFixed(2)} b · len: ${n.durBeats.toFixed(2)} b`;
+  // update info panel duration
+  document.getElementById('infoNotes').textContent = `Notes: ${state.notes.length}`;
+  document.getElementById('infoDur').textContent = `Duration: ${(state.totalBeats * state.beatSec).toFixed(1)} s`;
+}
+
+/* roundRect polyfill */
 if (!CanvasRenderingContext2D.prototype.roundRect){
   CanvasRenderingContext2D.prototype.roundRect = function(x,y,w,h,r){
     this.beginPath();
@@ -832,139 +971,6 @@ if (!CanvasRenderingContext2D.prototype.roundRect){
     this.closePath();
     return this;
   };
-}
-
-/* ---- Hit testing + mouse interaction ---- */
-function hitTest(px, py){
-  // returns { index, region: 'body'|'resize' } or null
-  for (let i = state.notes.length - 1; i >= 0; i--){
-    const n = state.notes[i];
-    const x = beatToX(n.startBeats);
-    const w = Math.max(4, n.durBeats * layout.xPerBeat - 1);
-    const y = midiToY(n.midi);
-    const top = y - 7, bottom = y + 7;
-    if (py >= top && py <= bottom && px >= x && px <= x + w){
-      const region = (px >= x + w - 8) ? 'resize' : 'body';
-      return { index: i, region };
-    }
-  }
-  return null;
-}
-
-let drag = null; // { index, region, startX, startY, origStart, origDur, origMidi }
-
-function getMousePos(e){
-  const r = cv.getBoundingClientRect();
-  return {
-    x: (e.clientX - r.left) * (cv.width / devicePixelRatio) / r.width,
-    y: (e.clientY - r.top) * (cv.height / devicePixelRatio) / r.height
-  };
-}
-
-cv.addEventListener('mousedown', (e)=>{
-  if (isPlaying) return;
-  const { x, y } = getMousePos(e);
-  const hit = hitTest(x, y);
-  if (!hit){
-    state.selected = -1;
-    drawPreview(0);
-    return;
-  }
-  state.selected = hit.index;
-  const n = state.notes[hit.index];
-  drag = {
-    index: hit.index,
-    region: hit.region,
-    startX: x,
-    startY: y,
-    origStart: n.startBeats,
-    origDur: n.durBeats,
-    origMidi: n.midi
-  };
-  cv.style.cursor = hit.region === 'resize' ? 'ew-resize' : 'grabbing';
-  drawPreview(0);
-});
-
-cv.addEventListener('mousemove', (e)=>{
-  const { x, y } = getMousePos(e);
-  if (!drag){
-    const hit = hitTest(x, y);
-    cv.style.cursor = hit ? (hit.region === 'resize' ? 'ew-resize' : 'grab') : 'default';
-    return;
-  }
-  const n = state.notes[drag.index];
-  const dxBeats = (x - drag.startX) / layout.xPerBeat;
-  if (drag.region === 'resize'){
-    n.durBeats = Math.max(0.125, drag.origDur + dxBeats);
-  } else {
-    // move in time (snap to 1/4 beat) and pitch
-    n.startBeats = Math.max(0, drag.origStart + dxBeats);
-    const dyMidi = -(y - drag.startY) / layout.yPerMidi;
-    n.midi = Math.max(0, Math.min(127, Math.round(drag.origMidi + dyMidi)));
-  }
-  // recompute total beats (just in case moving last note)
-  let maxEnd = 0;
-  for (const nn of state.notes){
-    maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
-  }
-  state.totalBeats = Math.max(1, maxEnd);
-  drawPreview(0);
-  updateInfo();
-});
-
-cv.addEventListener('mouseup', ()=>{
-  if (drag){
-    // snap start to 1/4 beat and dur to 1/8 beat for cleanliness
-    const n = state.notes[drag.index];
-    n.startBeats = Math.round(n.startBeats * 4) / 4;
-    n.durBeats = Math.max(0.125, Math.round(n.durBeats * 8) / 8);
-    drag = null;
-    cv.style.cursor = 'default';
-    drawPreview(0);
-    updateInfo();
-  }
-});
-
-cv.addEventListener('mouseleave', ()=>{
-  if (drag){
-    drag = null;
-    cv.style.cursor = 'default';
-    drawPreview(0);
-  }
-});
-
-cv.addEventListener('dblclick', (e)=>{
-  const { x, y } = getMousePos(e);
-  const hit = hitTest(x, y);
-  if (!hit) return;
-  state.notes.splice(hit.index, 1);
-  state.selected = -1;
-  let maxEnd = 0;
-  for (const nn of state.notes) maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
-  state.totalBeats = Math.max(1, maxEnd);
-  drawPreview(0);
-  updateInfo();
-  log('Note deleted.');
-});
-
-window.addEventListener('keydown', (e)=>{
-  if (state.selected < 0) return;
-  if (e.key === 'Delete' || e.key === 'Backspace'){
-    state.notes.splice(state.selected, 1);
-    state.selected = -1;
-    let maxEnd = 0;
-    for (const nn of state.notes) maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
-    state.totalBeats = Math.max(1, maxEnd);
-    drawPreview(0);
-    updateInfo();
-    e.preventDefault();
-  }
-});
-
-function updateInfo(){
-  document.getElementById('infoNotes').textContent = `Notes: ${state.notes.length}`;
-  document.getElementById('infoDur').textContent =
-    `Duration: ${(state.totalBeats * state.beatSec).toFixed(1)} s`;
 }
 
 /* =========================================================================
@@ -982,7 +988,6 @@ function getParams(){
   return {
     style: $('style').value,
     kanaMode: $('kanaMode').value,
-    corpus: $('corpus').value,
     duration: parseFloat($('dur').value),
     mode: $('mode').value,
     root: parseInt($('root').value),
@@ -1010,8 +1015,7 @@ function styleSettings(style){
 function buildProject(){
   const p = getParams();
   const rawText = $('userText').value.trim();
-  const corpus = CORPORA[p.corpus] || CORPORA.city;
-  const text = rawText || generatePoem(corpus, Math.max(6, Math.round(p.duration / 4)), p.kanaMode);
+  const text = rawText || generatePoemNGram(DEFAULT_CORPUS_ROMAJI, Math.max(6, Math.round(p.duration / 4)), p.kanaMode, 2);
   if (!rawText) $('userText').value = text;
 
   const sylLines = textToSyllableLines(text, p.kanaMode, p.splitWords);
@@ -1037,13 +1041,13 @@ function buildProject(){
   }
   melody.totalBeats = t;
 
-  state = {
-    notes: melody.notes,
-    totalBeats: melody.totalBeats,
-    beatSec: 60 / p.bpm,
-    bpm: p.bpm,
-    selected: -1
-  };
+  state.notes = melody.notes;
+  state.totalBeats = melody.totalBeats;
+  state.beatSec = 60 / p.bpm;
+  state.bpm = p.bpm;
+  state.params = p;
+  state.scale = buildScale(p.root, p.mode, p.octave, p.rangeSemis);
+  state.selectedNote = null;
 
   const maxBeats = (p.duration * p.bpm) / 60;
   if (state.totalBeats > maxBeats){
@@ -1051,31 +1055,47 @@ function buildProject(){
     state.totalBeats = Math.min(state.totalBeats, maxBeats);
   }
 
-  $('infoNotes').textContent = `Notes: ${state.notes.length}`;
-  $('infoDur').textContent = `Duration: ${(state.totalBeats * state.beatSec).toFixed(1)} s`;
+  recomputeView();
+  updateSelInfo();
   $('infoKey').textContent = `${NOTE_NAMES[p.root]} ${p.mode === 'major' ? 'major' : 'minor'} · ${p.bpm} BPM`;
-
-  drawPreview(0);
+  $('time').textContent = `0.00 / ${(state.totalBeats * state.beatSec).toFixed(2)}`;
+  drawEditor(0);
   log(`Built: ${state.notes.length} notes, ${sylLines.length} lines, ${(state.totalBeats*state.beatSec).toFixed(1)} s`);
 }
 
-/* --- Generate poem --- */
-$('btnGen').addEventListener('click', ()=>{
+/* --- Generators --- */
+$('btnGen1').addEventListener('click', ()=>{
   const p = getParams();
-  const userCorpus = $('userText').value.trim();
-  const baseCorpus = userCorpus || CORPORA[p.corpus] || CORPORA.city;
+  const corpus = $('userText').value.trim() || DEFAULT_CORPUS_ROMAJI;
   const linesCount = Math.max(4, Math.round(p.duration / 3));
-  const poem = generatePoem(baseCorpus, linesCount, p.kanaMode);
-  $('userText').value = poem;
-  log(`Generated ${linesCount} lines (Markov n=2, corpus=${p.corpus}, format=${p.kanaMode}).`);
+  $('userText').value = generatePoemNGram(corpus, linesCount, p.kanaMode, 2);
+  log(`Markov (2-gram): ${linesCount} lines, format=${p.kanaMode}`);
+});
+
+$('btnGen2').addEventListener('click', ()=>{
+  const p = getParams();
+  const corpus = $('userText').value.trim() || DEFAULT_CORPUS_ROMAJI;
+  const linesCount = Math.max(4, Math.round(p.duration / 3));
+  $('userText').value = generatePoemNGram(corpus, linesCount, p.kanaMode, 3);
+  log(`N-gram (3): ${linesCount} lines, format=${p.kanaMode}`);
+});
+
+$('btnGen3').addEventListener('click', ()=>{
+  const p = getParams();
+  const corpus = $('userText').value.trim();
+  const linesCount = Math.max(4, Math.round(p.duration / 3));
+  $('userText').value = generatePoemTemplates(corpus || DEFAULT_CORPUS_ROMAJI, linesCount, p.kanaMode);
+  log(`Templates (A-B-A-B): ${linesCount} lines, format=${p.kanaMode}`);
 });
 
 $('btnClear').addEventListener('click', ()=>{
   $('userText').value = '';
-  state.notes = []; state.totalBeats = 0; state.selected = -1;
-  drawPreview(0);
+  state.notes = []; state.totalBeats = 0; state.selectedNote = null;
+  recomputeView();
+  drawEditor(0);
   $('infoNotes').textContent = 'Notes: 0';
   $('infoDur').textContent = 'Duration: 0.0 s';
+  updateSelInfo();
 });
 
 $('btnBuild').addEventListener('click', buildProject);
@@ -1084,11 +1104,9 @@ $('btnStop').addEventListener('click', stopPlayback);
 
 $('btnSave').addEventListener('click', ()=>{
   if (!state.notes.length){ log('Build the project first.'); return; }
-  // recompute totalBeats in case notes were edited
-  let maxEnd = 0;
-  for (const n of state.notes) maxEnd = Math.max(maxEnd, n.startBeats + n.durBeats);
-  state.totalBeats = Math.max(1, maxEnd);
-  const bytes = writeMidi(state.notes, state.bpm);
+  // sort notes by start time before export
+  const sorted = state.notes.slice().sort((a,b)=> a.startBeats - b.startBeats);
+  const bytes = writeMidi(sorted, state.bpm);
   const blob = new Blob([bytes], {type:'audio/midi'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1103,7 +1121,7 @@ window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
 /* initial demo */
-$('userText').value = generatePoem(CORPORA.city, 8, 'romaji');
+$('userText').value = generatePoemNGram(DEFAULT_CORPUS_ROMAJI, 8, 'romaji', 2);
 buildProject();
 </script>
 </body>
