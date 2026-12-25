@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MIDI + Lyrics Generator (UTAU / Vocaloid style)</title>
+<style>
+  :root{
+    --bg:#14161a; --panel:#1d2127; --panel2:#252a32; --line:#333a45;
+    --txt:#e6e9ef; --dim:#9aa4b2; --acc:#5cc8ff; --acc2:#ffb454;
+    --sel:#ffb454;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--txt);
+    font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header{padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel)}
+  header h1{margin:0; font-size:17px; font-weight:600; letter-spacing:.2px}
+  header .sub{color:var(--dim); font-size:12px; margin-top:2px}
+  .wrap{display:grid; grid-template-columns: 380px 1fr; gap:14px; padding:14px; align-items:start}
+  @media (max-width:900px){ .wrap{grid-template-columns:1fr} }
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px}
+  .panel h2{margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); font-weight:600}
+  label{display:block; font-size:12px; color:var(--dim); margin:10px 0 4px}
+  select,input[type=number],input[type=text],textarea{
+    width:100%; background:var(--panel2); color:var(--txt);
+    border:1px solid var(--line); border-radius:7px; padding:7px 9px; font:inherit; outline:none;
+  }
+  select:focus,input:focus,textarea:focus{border-color:var(--acc)}
+  textarea{resize:vertical; min-height:90px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px}
+  .row{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px}
+  .checks{display:flex; flex-wrap:wrap; gap:12px; margin-top:12px; font-size:12.5px; color:var(--txt)}
+  .checks label{display:flex; align-items:center; gap:6px; margin:0; color:var(--txt); font-size:12.5px}
+  button{
+    background:var(--panel2); color:var(--txt); border:1px solid var(--line);
+    border-radius:7px; padding:8px 12px; font:inherit; cursor:pointer; transition:.12s;
+  }
+  button:hover{border-color:var(--acc); color:var(--acc)}
+  button.primary{background:linear-gradient(180deg,#2b7fb8,#1f5f8b); border-color:#2b7fb8; color:#fff}
+  button.primary:hover{background:linear-gradient(180deg,#3490cf,#24709f); color:#fff}
+  button.gen{background:linear-gradient(180deg,#a86a24,#7d4d17); border-color:#a86a24; color:#fff}
+  button.gen:hover{background:linear-gradient(180deg,#c07e2c,#91591b); color:#fff}
+  .btns{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px}
+  .hint{font-size:11.5px; color:var(--dim); margin-top:6px; line-height:1.4}
+  .preview{background:#0e1013; border:1px solid var(--line); border-radius:10px; overflow:hidden}
+  canvas{display:block; width:100%; height:420px; cursor:default; user-select:none}
+  .previnfo{padding:8px 12px; border-top:1px solid var(--line); font-size:12px; color:var(--dim);
+    display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; background:var(--panel)}
+  .transport{display:flex; gap:8px; align-items:center; padding:10px 12px; background:var(--panel); border-top:1px solid var(--line); flex-wrap:wrap}
+  .transport .time{font-family:ui-monospace,Menlo,monospace; color:var(--dim); font-size:12px}
+  .badge{display:inline-block; background:var(--panel2); border:1px solid var(--line); border-radius:20px;
+    padding:2px 9px; font-size:11px; color:var(--dim); margin-left:6px}
+  #log{font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:var(--dim);
+    white-space:pre-wrap; max-height:120px; overflow:auto; margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>MIDI + Lyrics Generator <span class="badge">UTAU / vocal synth project</span></h1>
+  <div class="sub">Generates a melody and syllable lyrics (1 note = 1 syllable), lets you edit the MIDI roll, and exports a Standard MIDI File with Lyric events.</div>
+</header>
+
+<div class="wrap">
+  <!-- ================= LEFT PANEL ================= -->
+  <div class="panel">
+    <h2>Parameters</h2>
+
+    <label>Song style</label>
+    <select id="style">
+      <option value="lofi">Lo-fi / Chill</option>
+      <option value="ballad">Ballad (slow)</option>
+      <option value="rap">Rap / Hip-hop</option>
+      <option value="pop">Pop</option>
+      <option value="rock">Rock</option>
+      <option value="edm">EDM / Dance</option>
+    </select>
+
+    <label>Lyric text format</label>
+    <select id="kanaMode">
+      <option value="kana">Kana (hiragana)</option>
+      <option value="romaji">Romaji</option>
+    </select>
+
+    <label>Text corpus (for Markov generator)</label>
+    <select id="corpus">
+      <option value="city">City / Night</option>
+      <option value="nature">Nature / Seasons</option>
+      <option value="love">Love / Longing</option>
+      <option value="dream">Dream / Journey</option>
+      <option value="melancholy">Melancholy / Rain</option>
+    </select>
+
+    <div class="row3">
+      <div>
+        <label>Duration, sec</label>
+        <input type="number" id="dur" value="30" min="5" max="300" step="1">
+      </div>
+      <div>
+        <label>Mode</label>
+        <select id="mode">
+          <option value="major">Major</option>
+          <option value="minor">Minor</option>
+        </select>
+      </div>
+      <div>
+        <label>BPM</label>
+        <input type="number" id="bpm" value="100" min="40" max="240" step="1">
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Key (root)</label>
+        <select id="root">
+          <option value="0">C</option><option value="1">C#</option><option value="2">D</option>
+          <option value="3">D#</option><option value="4">E</option><option value="5">F</option>
+          <option value="6">F#</option><option value="7">G</option><option value="8">G#</option>
+          <option value="9">A</option><option value="10">A#</option><option value="11">B</option>
+        </select>
+      </div>
+      <div>
+        <label>Melody octave</label>
+        <select id="octave">
+          <option value="3">3 (low)</option>
+          <option value="4" selected>4 (middle)</option>
+          <option value="5">5 (high)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Note range (semitones)</label>
+        <input type="number" id="range" value="12" min="5" max="24" step="1">
+      </div>
+      <div>
+        <label>Pause between lines (beats)</label>
+        <input type="number" id="lineGap" value="1.5" min="0" max="8" step="0.25">
+      </div>
+    </div>
+
+    <div class="checks">
+      <label><input type="checkbox" id="chSpace" checked> Insert space between syllables</label>
+      <label><input type="checkbox" id="chSyl"> Split words into syllables (kana)</label>
+    </div>
+
+    <h2 style="margin-top:16px">Lyrics</h2>
+    <label>Your text (romaji or kana, one line per phrase; syllables can be separated by spaces)</label>
+    <textarea id="userText" placeholder="ko ko ro no na ka de&#10;a a i u e o&#10;..."></textarea>
+
+    <div class="btns">
+      <button class="gen" id="btnGen">Generate (Markov)</button>
+      <button id="btnClear">Clear</button>
+    </div>
+    <div class="hint">The generator uses syllable-level Markov chains trained on the selected corpus (or your text), then turns the result into syllables for the notes.</div>
+    <div id="log"></div>
+
+    <div class="btns">
+      <button class="primary" id="btnBuild">Build project</button>
+    </div>
+    <div class="hint">1 note = 1 syllable. A pause is inserted between text lines.</div>
+  </div>
+
+  <!-- ================= RIGHT PANEL ================= -->
+  <div>
+    <div class="preview">
+      <canvas id="cv" width="1200" height="420"></canvas>
+      <div class="previnfo">
+        <span id="infoNotes">Notes: 0</span>
+        <span id="infoDur">Duration: 0.0 s</span>
+        <span id="infoKey">C major</span>
+      </div>
+      <div class="transport">
+        <button class="primary" id="btnPlay">▶ Play</button>
+        <button id="btnStop">■ Stop</button>
+        <button id="btnSave">💾 Save as MIDI</button>
+        <span class="time" id="time">0.00 / 0.00</span>
+        <span class="hint" style="margin-left:auto">Drag = move · Right edge = resize · Double-click = delete</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =========================================================================
+   1. MUSIC THEORY
+   ========================================================================= */
+const SCALES = {
+  major: [0,2,4,5,7,9,11],
+  minor: [0,2,3,5,7,8,10]
+};
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+function midiToFreq(m){ return 440 * Math.pow(2, (m - 69) / 12); }
+
+function buildScale(root, mode, octave, rangeSemis){
+  const base = SCALES[mode];
+  const start = 12 * (octave + 1) + root;
+  const notes = [];
+  for (let oct = 0; oct < 4; oct++){
+    for (const s of base){
+      const m = start + oct*12 + s;
+      if (m - start <= rangeSemis) notes.push(m);
+    }
+  }
+  return notes;
+}
+
+/* =========================================================================
+   2. TEXT -> SYLLABLES  (kana / romaji)
+   ========================================================================= */
+const VOWELS = 'aeiou';
+const KANA_ROMAJI = {
+  'あ':'a','い':'i','う':'u','え':'e','お':'o',
+  'か':'ka','き':'ki','く':'ku','け':'ke','こ':'ko',
+  'さ':'sa','し':'shi','す':'su','せ':'se','そ':'so',
+  'た':'ta','ち':'chi','つ':'tsu','て':'te','と':'to',
+  'な':'na','に':'ni','ぬ':'nu','ね':'ne','の':'no',
+  'は':'ha','ひ':'hi','ふ':'fu','へ':'he','ほ':'ho',
+  'ま':'ma','み':'mi','む':'mu','め':'me','も':'mo',
+  'や':'ya','ゆ':'yu','よ':'yo',
+  'ら':'ra','り':'ri','る':'ru','れ':'re','ろ':'ro',
+  'わ':'wa','を':'wo','ん':'n',
+  'が':'ga','ぎ':'gi','ぐ':'gu','げ':'ge','ご':'go',
+  'ざ':'za','じ':'ji','ず':'zu','ぜ':'ze','ぞ':'zo',
+  'だ':'da','ぢ':'ji','づ':'zu','で':'de','ど':'do',
+  'ば':'ba','び':'bi','ぶ':'bu','べ':'be','ぼ':'bo',
+  'ぱ':'pa','ぴ':'pi','ぷ':'pu','ぺ':'pe','ぽ':'po',
+  'きゃ':'kya','きゅ':'kyu','きょ':'kyo',
+  'しゃ':'sha','しゅ':'shu','しょ':'sho',
+  'ちゃ':'cha','ちゅ':'chu','ちょ':'cho',
+  'にゃ':'nya','にゅ':'nyu','にょ':'nyo',
+  'ひゃ':'hya','ひゅ':'hyu','ひょ':'hyo',
+  'みゃ':'mya','みゅ':'myu','みょ':'myo',
+  'りゃ':'rya','りゅ':'ryu','りょ':'ryo',
+  'ぎゃ':'gya','ぎゅ':'gyu','ぎょ':'gyo',
+  'じゃ':'ja','じゅ':'ju','じょ':'jo',
+  'びゃ':'bya','びゅ':'byu','びょ':'byo',
+  'ぴゃ':'pya','ぴゅ':'pyu','ぴょ':'pyo'
+};
+const KANA_KEYS = Object.keys(KANA_ROMAJI).sort((a,b)=>b.length-a.length);
+
+function romajiToKana(rom){
+  const rev = {};
+  for (const [k,v] of Object.entries(KANA_ROMAJI)) if(!(v in rev)) rev[v]=k;
+  Object.assign(rev, {
+    'tsu':'つ','shi':'し','chi':'ち','fu':'ふ',
+    'ja':'じゃ','ju':'じゅ','jo':'じょ',
+    'sha':'しゃ','shu':'しゅ','sho':'しょ',
+    'cha':'ちゃ','chu':'ちゅ','cho':'ちょ',
+    'kya':'きゃ','kyu':'きゅ','kyo':'きょ',
+    'rya':'りゃ','ryu':'りゅ','ryo':'りょ',
+    'nya':'にゃ','nyu':'にゅ','nyo':'にょ',
+    'hya':'ひゃ','hyu':'ひゅ','hyo':'ひょ',
+    'mya':'みゃ','myu':'みゅ','myo':'みょ',
+    'gya':'ぎゃ','gyu':'ぎゅ','gyo':'ぎょ',
+    'bya':'びゃ','byu':'びゅ','byo':'びょ',
+    'pya':'ぴゃ','pyu':'ぴゅ','pyo':'ぴょ'
+  });
+  let out = '';
+  let i = 0;
+  const s = rom.toLowerCase();
+  while (i < s.length){
+    if (s[i] === ' '){ out += ' '; i++; continue; }
+    if (s[i] === 'n' && (i+1 >= s.length || !VOWELS.includes(s[i+1]))){
+      out += 'ん'; i++; continue;
+    }
+    let matched = false;
+    for (let len = 3; len >= 1; len--){
+      const chunk = s.substr(i, len);
+      if (rev[chunk]){ out += rev[chunk]; i += len; matched = true; break; }
+    }
+    if (!matched){
+      if (VOWELS.includes(s[i])){ out += ({a:'あ',i:'い',u:'う',e:'え',o:'お'})[s[i]]; i++; }
+      else { out += s[i]; i++; }
+    }
+  }
+  return out;
+}
+
+function kanaToRomaji(kana){
+  let out = '';
+  let i = 0;
+  while (i < kana.length){
+    if (kana[i] === ' '){ out += ' '; i++; continue; }
+    let matched = false;
+    for (const k of KANA_KEYS){
+      if (kana.startsWith(k, i)){ out += KANA_ROMAJI[k] + ' '; i += k.length; matched = true; break; }
+    }
+    if (!matched){ out += kana[i]; i++; }
+  }
+  return out.trim();
+}
+
+function romajiSyllables(line){
+  const words = line.trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const w of words){
+    let i = 0, cur = '';
+    while (i < w.length){
+      cur += w[i];
+      if (VOWELS.includes(w[i]) || (w[i]==='n' && (i+1>=w.length || !VOWELS.includes(w[i+1])))){
+        out.push(cur); cur = '';
+      }
+      i++;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+function kanaSyllables(line){
+  const out = [];
+  let i = 0;
+  while (i < line.length){
+    if (line[i] === ' '){ i++; continue; }
+    let matched = false;
+    for (const k of KANA_KEYS){
+      if (line.startsWith(k, i)){ out.push(k); i += k.length; matched = true; break; }
+    }
+    if (!matched){ out.push(line[i]); i++; }
+  }
+  return out;
+}
+
+function lineToSyllables(line, mode, splitWords){
+  const hasKana = /[\u3040-\u309F]/.test(line);
+  if (mode === 'kana'){
+    if (hasKana) return kanaSyllables(line);
+    return romajiSyllables(line).map(r => romajiToKana(r) || r);
+  } else {
+    if (hasKana) return kanaToRomaji(line).split(' ').filter(Boolean);
+    if (splitWords) return romajiSyllables(line);
+    return line.split(/\s+/).filter(Boolean);
+  }
+}
+
+function textToSyllableLines(text, mode, splitWords){
+  const lines = text.split(/\r?\n/).map(l=>l.trim()).filter(l=>l.length>0);
+  const result = [];
+  for (const line of lines){
+    const syl = lineToSyllables(line, mode, splitWords);
+    if (syl.length) result.push(syl);
+  }
+  return result;
+}
+
+/* =========================================================================
+   3. CORPORA + MARKOV / N-GRAM GENERATOR
+   ========================================================================= */
+const CORPORA = {
+  city: `
+ko ko ro no na ka de
+a a i u e o
+ne o n no hi ka ri
+yo ru no ma chi ka do
+a me no o to ga
+shi zu ka ni hi bi ku
+ki mi no ko e ga
+to o ku ki ko e ru
+hi ka ri no na ka
+ku ra ya mi no na ka
+ko ko ni i ru yo
+tsu na i de i te
+ha na sa na i de
+o o ki na ko e de
+shi zu ka na yo ru
+a ka ru i mi chi
+to mo ni a ru ku
+ko ko ro no o to
+u ta o ki ku
+ma chi no a ka ri
+`.trim(),
+
+  nature: `
+ha ru no ka ze ni
+na tsu no hi za shi
+a ki no yo ru ni
+fu yu no shi zu ku
+so ra no shi ta de
+ha na ga sa ku yo
+yu me no na ka de
+wa ta shi wa u ta u
+ki mi no ko e ga
+to o ku hi bi ku
+ya sa shi i ki o ku
+so ra no a o sa
+ha na no i ro wa
+ka ze ni na bi ku
+mi zu no o to ga
+yu ki no shi zu ku
+tsu ki no hi ka ri
+ho shi no ma ba ta ki
+mo ri no shi zu ku
+u mi no na mi o to
+`.trim(),
+
+  love: `
+ki mi no ko e ga
+ko ko ro no na ka de
+a i shi te i ru
+ha na sa na i de
+tsu na i de i te
+o o ki na ko e de
+shi zu ka na yo ru
+a ka ru i mi chi
+to mo ni a ru ku
+wa ta shi wa u ta u
+ko ko ro no o to
+yu me no na ka de
+hi ka ri no na ka
+ku ra ya mi no na ka
+ko ko ni i ru yo
+ha ru no ka ze ni
+na tsu no hi za shi
+a ki no yo ru ni
+fu yu no shi zu ku
+u ta o ki ku
+`.trim(),
+
+  dream: `
+yu me no na ka de
+to o ku hi bi ku
+ko ko ro no o to
+wa ta shi wa u ta u
+hi ka ri no na ka
+ku ra ya mi no na ka
+ko ko ni i ru yo
+tsu na i de i te
+ha na sa na i de
+o o ki na ko e de
+shi zu ka na yo ru
+a ka ru i mi chi
+to mo ni a ru ku
+so ra no shi ta de
+ha na ga sa ku yo
+a a i u e o
+ki mi no ko e ga
+ha ru no ka ze ni
+na tsu no hi za shi
+u ta o ki ku
+`.trim(),
+
+  melancholy: `
+a me no o to ga
+shi zu ka ni hi bi ku
+yo ru no ma chi ka do
+ne o n no hi ka ri
+ha na no i ro wa
+ka ze ni na bi ku
+mi zu no o to ga
+yu ki no shi zu ku
+tsu ki no hi ka ri
+ho shi no ma ba ta ki
+mo ri no shi zu ku
+u mi no na mi o to
+so ra no a o sa
+ya sa shi i ki o ku
+to o ku hi bi ku
+ko ko ro no na ka de
+wa ta shi wa u ta u
+shi zu ka na yo ru
+a ka ru i mi chi
+u ta o ki ku
+`.trim()
+};
+
+function corpusToFormat(corpus, mode){
+  if (mode === 'romaji') return corpus;
+  const tokens = corpus.split(/\s+/).filter(Boolean);
+  const converted = tokens.map(tok => {
+    if (/[\u3040-\u309F]/.test(tok)) return tok;
+    const parts = romajiSyllables(tok);
+    return parts.map(p => romajiToKana(p)).join('');
+  });
+  return converted.join(' ');
+}
+
+function buildMarkovModel(text, n){
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const model = new Map();
+  for (let i = 0; i + n < tokens.length; i++){
+    const key = tokens.slice(i, i+n).join(' ');
+    const next = tokens[i+n];
+    if (!model.has(key)) model.set(key, []);
+    model.get(key).push(next);
+  }
+  return { model, n, tokens };
+}
+
+function sampleMarkov(model, n, maxLen, rnd){
+  const tokens = model.tokens;
+  if (tokens.length <= n) return tokens.slice();
+  let idx = Math.floor(rnd() * (tokens.length - n));
+  let out = tokens.slice(idx, idx+n);
+  let guard = 0;
+  while (out.length < maxLen && guard < maxLen*4){
+    guard++;
+    const key = out.slice(-n).join(' ');
+    const opts = model.model.get(key);
+    if (!opts || opts.length === 0) break;
+    out.push(opts[Math.floor(rnd() * opts.length)]);
+  }
+  return out;
+}
+
+function generatePoem(corpus, linesCount, mode){
+  const formatted = corpusToFormat(corpus, mode);
+  const m = buildMarkovModel(formatted, 2);
+  const lines = [];
+  for (let i = 0; i < linesCount; i++){
+    const len = 5 + Math.floor(Math.random()*4);
+    let tokens = sampleMarkov(m, 2, len, Math.random);
+    if (tokens.length < 3) tokens = sampleMarkov(m, 1, len, Math.random);
+    while (tokens.length < 3){
+      tokens.push(m.tokens[Math.floor(Math.random()*m.tokens.length)]);
+    }
+    lines.push(tokens.slice(0, len).join(' '));
+  }
+  return lines.join('\n');
+}
+
+/* =========================================================================
+   4. MELODY GENERATION
+   ========================================================================= */
+function generateMelody(syllableLines, params){
+  const { root, mode, octave, rangeSemis, bpm, lineGapBeats } = params;
+  const scale = buildScale(root, mode, octave, rangeSemis);
+  const notes = [];
+  let t = 0;
+  let prevIdx = Math.floor(scale.length/2);
+  let phrasePos = 0;
+  const phraseLen = 4;
+
+  for (let li = 0; li < syllableLines.length; li++){
+    const syls = syllableLines[li];
+    for (let si = 0; si < syls.length; si++){
+      const step = [-2,-1,-1,0,1,1,2][Math.floor(Math.random()*7)];
+      let idx = prevIdx + step;
+      idx = Math.max(0, Math.min(scale.length-1, idx));
+      prevIdx = idx;
+      const midi = scale[idx];
+
+      const posInPhrase = phrasePos % phraseLen;
+      let durBeats;
+      if (posInPhrase === phraseLen - 1) durBeats = 1.0;
+      else if (posInPhrase === 0) durBeats = 0.75;
+      else durBeats = [0.5, 0.5, 0.75][Math.floor(Math.random()*3)];
+
+      notes.push({
+        midi,
+        startBeats: t,
+        durBeats,
+        lyric: syls[si],
+        line: li
+      });
+      t += durBeats;
+      phrasePos++;
+    }
+    if (li < syllableLines.length - 1) t += lineGapBeats;
+  }
+  return { notes, totalBeats: t };
+}
+
+/* =========================================================================
+   5. MIDI WRITER  (format 1, PPQ 480, UTF-8 lyrics)
+   ========================================================================= */
+const textEncoder = new TextEncoder();
+
+function varlen(v){
+  let buf = [v & 0x7F];
+  v >>= 7;
+  while (v > 0){ buf.unshift((v & 0x7F) | 0x80); v >>= 7; }
+  return buf;
+}
+function utf8Bytes(s){ return Array.from(textEncoder.encode(s)); }
+function u32(v){ return [(v>>>24)&255,(v>>>16)&255,(v>>>8)&255,v&255]; }
+function u16(v){ return [(v>>>8)&255,v&255]; }
+
+function writeMidi(notes, bpm){
+  const PPQ = 480;
+  const tempo = Math.round(60000000 / bpm);
+
+  const t0 = [];
+  t0.push(...varlen(0), 0xFF, 0x51, 0x03, (tempo>>16)&255, (tempo>>8)&255, tempo&255);
+  t0.push(...varlen(0), 0xFF, 0x2F, 0x00);
+
+  const events = [];
+  for (const n of notes){
+    const startTick = Math.round(n.startBeats * PPQ);
+    const durTick = Math.max(1, Math.round(n.durBeats * PPQ));
+    const lyricBytes = utf8Bytes(n.lyric || '');
+    events.push({
+      tick: startTick, order: 0,
+      bytes: [0xFF, 0x05, ...varlen(lyricBytes.length), ...lyricBytes]
+    });
+    events.push({ tick: startTick, order: 1, bytes: [0x90, n.midi & 0x7F, 90] });
+    events.push({ tick: startTick + durTick, order: 2, bytes: [0x80, n.midi & 0x7F, 0] });
+  }
+  events.sort((a,b)=> a.tick - b.tick || a.order - b.order);
+
+  const t1 = [];
+  let lastTick = 0;
+  for (const ev of events){
+    const delta = ev.tick - lastTick;
+    t1.push(...varlen(delta));
+    t1.push(...ev.bytes);
+    lastTick = ev.tick;
+  }
+  t1.push(...varlen(0), 0xFF, 0x2F, 0x00);
+
+  const header = [...utf8Bytes('MThd'), ...u32(6), ...u16(1), ...u16(2), ...u16(PPQ)];
+  const track0 = [...utf8Bytes('MTrk'), ...u32(t0.length), ...t0];
+  const track1 = [...utf8Bytes('MTrk'), ...u32(t1.length), ...t1];
+  return new Uint8Array([...header, ...track0, ...track1]);
+}
+
+/* =========================================================================
+   6. WEB AUDIO PIANO
+   ========================================================================= */
+let audioCtx = null;
+let isPlaying = false;
+let animFrame = null;
+let startTime = 0;
+
+function ensureCtx(){
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function playPianoNote(midi, when, dur, gainVal=0.18){
+  const ctx = ensureCtx();
+  const freq = midiToFreq(midi);
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc1.type = 'triangle';
+  osc2.type = 'sine';
+  osc1.frequency.value = freq;
+  osc2.frequency.value = freq * 2;
+  osc2.detune.value = 3;
+  const g2 = ctx.createGain();
+  g2.gain.value = 0.25;
+  osc1.connect(g);
+  osc2.connect(g2); g2.connect(g);
+  g.connect(ctx.destination);
+
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(gainVal, when + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+  osc1.start(when); osc2.start(when);
+  osc1.stop(when + dur + 0.02); osc2.stop(when + dur + 0.02);
+}
+
+function stopPlayback(){
+  isPlaying = false;
+  if (audioCtx) audioCtx.close().then(()=>{ audioCtx = null; });
+  document.getElementById('btnPlay').textContent = '▶ Play';
+  document.getElementById('time').textContent = `0.00 / ${(state.totalBeats*state.beatSec).toFixed(2)}`;
+  if (animFrame) cancelAnimationFrame(animFrame);
+}
+
+let state = { notes: [], totalBeats: 0, beatSec: 0.6, bpm: 100, selected: -1 };
+
+function play(){
+  if (isPlaying) { stopPlayback(); return; }
+  if (!state.notes.length) return;
+  isPlaying = true;
+  document.getElementById('btnPlay').textContent = '⏸ Stop';
+  const ctx = ensureCtx();
+  startTime = ctx.currentTime + 0.1;
+  const t0 = startTime;
+
+  for (const n of state.notes){
+    const when = t0 + n.startBeats * state.beatSec;
+    const dur = n.durBeats * state.beatSec * 0.95;
+    playPianoNote(n.midi, when, Math.max(0.08, dur));
+  }
+
+  const totalSec = state.totalBeats * state.beatSec;
+  function tick(){
+    if (!isPlaying) return;
+    const now = ctx.currentTime - t0;
+    document.getElementById('time').textContent =
+      `${Math.max(0,Math.min(totalSec,now)).toFixed(2)} / ${totalSec.toFixed(2)}`;
+    drawPreview(now);
+    if (now < totalSec){
+      animFrame = requestAnimationFrame(tick);
+    } else {
+      isPlaying = false;
+      document.getElementById('btnPlay').textContent = '▶ Play';
+    }
+  }
+  animFrame = requestAnimationFrame(tick);
+}
+
+/* =========================================================================
+   7. EDITABLE CANVAS ROLL
+   ========================================================================= */
+const cv = document.getElementById('cv');
+const ctx2d = cv.getContext('2d');
+
+const PAD_L = 46, PAD_R = 14, PAD_T = 14, PAD_B = 30;
+
+let layout = {
+  xPerBeat: 1, yPerMidi: 1, minMidi: 48, maxMidi: 72,
+  plotW: 1, plotH: 1, W: 1, H: 1
+};
+
+function resizeCanvas(){
+  const r = cv.getBoundingClientRect();
+  cv.width = Math.max(600, Math.floor(r.width * devicePixelRatio));
+  cv.height = Math.floor(420 * devicePixelRatio);
+  ctx2d.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  drawPreview(0);
+}
+
+function computeLayout(){
+  const W = cv.width / devicePixelRatio;
+  const H = cv.height / devicePixelRatio;
+  const beats = Math.max(1, state.totalBeats);
+  let minMidi, maxMidi;
+  if (state.notes.length){
+    minMidi = Math.min(...state.notes.map(n=>n.midi)) - 2;
+    maxMidi = Math.max(...state.notes.map(n=>n.midi)) + 2;
+  } else {
+    minMidi = 48; maxMidi = 72;
+  }
+  const plotW = W - PAD_L - PAD_R;
+  const plotH = H - PAD_T - PAD_B;
+  layout = {
+    W, H, minMidi, maxMidi,
+    plotW, plotH,
+    xPerBeat: plotW / beats,
+    yPerMidi: plotH / (maxMidi - minMidi)
+  };
+}
+
+function beatToX(b){ return PAD_L + b * layout.xPerBeat; }
+function midiToY(m){ return PAD_T + layout.plotH - (m - layout.minMidi) * layout.yPerMidi; }
+function xToBeat(x){ return (x - PAD_L) / layout.xPerBeat; }
+function yToMidi(y){ return layout.minMidi + (PAD_T + layout.plotH - y) / layout.yPerMidi; }
+
+function drawPreview(playheadSec){
+  computeLayout();
+  const { W, H } = layout;
+  ctx2d.clearRect(0,0,W,H);
+  ctx2d.fillStyle = '#0e1013';
+  ctx2d.fillRect(0,0,W,H);
+
+  if (!state.notes.length){
+    ctx2d.fillStyle = '#3a4250';
+    ctx2d.font = '14px system-ui';
+    ctx2d.fillText('Press "Build project"', 20, 30);
+    return;
+  }
+
+  const beats = Math.max(1, state.totalBeats);
+
+  // vertical grid
+  ctx2d.strokeStyle = '#1b2028';
+  ctx2d.lineWidth = 1;
+  for (let b = 0; b <= beats; b++){
+    const x = beatToX(b);
+    ctx2d.beginPath(); ctx2d.moveTo(x, PAD_T); ctx2d.lineTo(x, H - PAD_B); ctx2d.stroke();
+  }
+  // horizontal grid
+  for (let m = layout.minMidi; m <= layout.maxMidi; m++){
+    const y = midiToY(m);
+    ctx2d.strokeStyle = (m % 12 === 0) ? '#26303c' : '#171c24';
+    ctx2d.beginPath(); ctx2d.moveTo(PAD_L, y); ctx2d.lineTo(W - PAD_R, y); ctx2d.stroke();
+  }
+
+  // notes
+  state.notes.forEach((n, idx) => {
+    const x = beatToX(n.startBeats);
+    const w = Math.max(4, n.durBeats * layout.xPerBeat - 1);
+    const y = midiToY(n.midi);
+    const selected = idx === state.selected;
+    ctx2d.fillStyle = selected ? '#ffb454' : '#5cc8ff';
+    ctx2d.globalAlpha = selected ? 1 : 0.85;
+    ctx2d.beginPath();
+    ctx2d.roundRect(x, y - 7, w, 14, 3);
+    ctx2d.fill();
+    ctx2d.globalAlpha = 1;
+
+    // resize handle (right edge)
+    ctx2d.fillStyle = selected ? '#fff' : '#0e1013';
+    ctx2d.globalAlpha = 0.55;
+    ctx2d.fillRect(x + w - 4, y - 5, 2, 10);
+    ctx2d.globalAlpha = 1;
+
+    // syllable label
+    if (w > 14){
+      ctx2d.fillStyle = selected ? '#0e1013' : '#0e1013';
+      ctx2d.font = '10px ui-monospace, monospace';
+      ctx2d.fillText(n.lyric || '', x + 4, y + 3, w - 8);
+    }
+  });
+
+  // playhead
+  const beatPos = playheadSec / state.beatSec;
+  const px = beatToX(beatPos);
+  ctx2d.strokeStyle = '#ffb454';
+  ctx2d.lineWidth = 2;
+  ctx2d.beginPath(); ctx2d.moveTo(px, PAD_T); ctx2d.lineTo(px, H - PAD_B); ctx2d.stroke();
+
+  // axis labels
+  ctx2d.fillStyle = '#6b7684';
+  ctx2d.font = '10px ui-monospace, monospace';
+  for (let m = layout.minMidi; m <= layout.maxMidi; m += 2){
+    const y = midiToY(m) + 3;
+    ctx2d.fillText(NOTE_NAMES[m % 12] + (Math.floor(m/12) - 1), 6, y);
+  }
+  for (let b = 0; b <= beats; b += Math.max(1, Math.floor(beats/10))){
+    const x = beatToX(b);
+    ctx2d.fillText(b + '', x - 4, H - 10);
+  }
+}
+
+if (!CanvasRenderingContext2D.prototype.roundRect){
+  CanvasRenderingContext2D.prototype.roundRect = function(x,y,w,h,r){
+    this.beginPath();
+    this.moveTo(x+r,y);
+    this.arcTo(x+w,y,x+w,y+h,r);
+    this.arcTo(x+w,y+h,x,y+h,r);
+    this.arcTo(x,y+h,x,y,r);
+    this.arcTo(x,y,x+w,y,r);
+    this.closePath();
+    return this;
+  };
+}
+
+/* ---- Hit testing + mouse interaction ---- */
+function hitTest(px, py){
+  // returns { index, region: 'body'|'resize' } or null
+  for (let i = state.notes.length - 1; i >= 0; i--){
+    const n = state.notes[i];
+    const x = beatToX(n.startBeats);
+    const w = Math.max(4, n.durBeats * layout.xPerBeat - 1);
+    const y = midiToY(n.midi);
+    const top = y - 7, bottom = y + 7;
+    if (py >= top && py <= bottom && px >= x && px <= x + w){
+      const region = (px >= x + w - 8) ? 'resize' : 'body';
+      return { index: i, region };
+    }
+  }
+  return null;
+}
+
+let drag = null; // { index, region, startX, startY, origStart, origDur, origMidi }
+
+function getMousePos(e){
+  const r = cv.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (cv.width / devicePixelRatio) / r.width,
+    y: (e.clientY - r.top) * (cv.height / devicePixelRatio) / r.height
+  };
+}
+
+cv.addEventListener('mousedown', (e)=>{
+  if (isPlaying) return;
+  const { x, y } = getMousePos(e);
+  const hit = hitTest(x, y);
+  if (!hit){
+    state.selected = -1;
+    drawPreview(0);
+    return;
+  }
+  state.selected = hit.index;
+  const n = state.notes[hit.index];
+  drag = {
+    index: hit.index,
+    region: hit.region,
+    startX: x,
+    startY: y,
+    origStart: n.startBeats,
+    origDur: n.durBeats,
+    origMidi: n.midi
+  };
+  cv.style.cursor = hit.region === 'resize' ? 'ew-resize' : 'grabbing';
+  drawPreview(0);
+});
+
+cv.addEventListener('mousemove', (e)=>{
+  const { x, y } = getMousePos(e);
+  if (!drag){
+    const hit = hitTest(x, y);
+    cv.style.cursor = hit ? (hit.region === 'resize' ? 'ew-resize' : 'grab') : 'default';
+    return;
+  }
+  const n = state.notes[drag.index];
+  const dxBeats = (x - drag.startX) / layout.xPerBeat;
+  if (drag.region === 'resize'){
+    n.durBeats = Math.max(0.125, drag.origDur + dxBeats);
+  } else {
+    // move in time (snap to 1/4 beat) and pitch
+    n.startBeats = Math.max(0, drag.origStart + dxBeats);
+    const dyMidi = -(y - drag.startY) / layout.yPerMidi;
+    n.midi = Math.max(0, Math.min(127, Math.round(drag.origMidi + dyMidi)));
+  }
+  // recompute total beats (just in case moving last note)
+  let maxEnd = 0;
+  for (const nn of state.notes){
+    maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
+  }
+  state.totalBeats = Math.max(1, maxEnd);
+  drawPreview(0);
+  updateInfo();
+});
+
+cv.addEventListener('mouseup', ()=>{
+  if (drag){
+    // snap start to 1/4 beat and dur to 1/8 beat for cleanliness
+    const n = state.notes[drag.index];
+    n.startBeats = Math.round(n.startBeats * 4) / 4;
+    n.durBeats = Math.max(0.125, Math.round(n.durBeats * 8) / 8);
+    drag = null;
+    cv.style.cursor = 'default';
+    drawPreview(0);
+    updateInfo();
+  }
+});
+
+cv.addEventListener('mouseleave', ()=>{
+  if (drag){
+    drag = null;
+    cv.style.cursor = 'default';
+    drawPreview(0);
+  }
+});
+
+cv.addEventListener('dblclick', (e)=>{
+  const { x, y } = getMousePos(e);
+  const hit = hitTest(x, y);
+  if (!hit) return;
+  state.notes.splice(hit.index, 1);
+  state.selected = -1;
+  let maxEnd = 0;
+  for (const nn of state.notes) maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
+  state.totalBeats = Math.max(1, maxEnd);
+  drawPreview(0);
+  updateInfo();
+  log('Note deleted.');
+});
+
+window.addEventListener('keydown', (e)=>{
+  if (state.selected < 0) return;
+  if (e.key === 'Delete' || e.key === 'Backspace'){
+    state.notes.splice(state.selected, 1);
+    state.selected = -1;
+    let maxEnd = 0;
+    for (const nn of state.notes) maxEnd = Math.max(maxEnd, nn.startBeats + nn.durBeats);
+    state.totalBeats = Math.max(1, maxEnd);
+    drawPreview(0);
+    updateInfo();
+    e.preventDefault();
+  }
+});
+
+function updateInfo(){
+  document.getElementById('infoNotes').textContent = `Notes: ${state.notes.length}`;
+  document.getElementById('infoDur').textContent =
+    `Duration: ${(state.totalBeats * state.beatSec).toFixed(1)} s`;
+}
+
+/* =========================================================================
+   8. UI LOGIC
+   ========================================================================= */
+const $ = id => document.getElementById(id);
+
+function log(msg){
+  const el = $('log');
+  el.textContent = '> ' + msg + '\n' + el.textContent;
+  el.textContent = el.textContent.split('\n').slice(0,6).join('\n');
+}
+
+function getParams(){
+  return {
+    style: $('style').value,
+    kanaMode: $('kanaMode').value,
+    corpus: $('corpus').value,
+    duration: parseFloat($('dur').value),
+    mode: $('mode').value,
+    root: parseInt($('root').value),
+    octave: parseInt($('octave').value),
+    rangeSemis: parseInt($('range').value),
+    bpm: parseInt($('bpm').value),
+    lineGapBeats: parseFloat($('lineGap').value),
+    space: $('chSpace').checked,
+    splitWords: $('chSyl').checked
+  };
+}
+
+function styleSettings(style){
+  switch(style){
+    case 'lofi':   return { density: 0.9, staccato: 0.9 };
+    case 'ballad': return { density: 0.7, staccato: 1.3 };
+    case 'rap':    return { density: 1.4, staccato: 0.45 };
+    case 'pop':    return { density: 1.1, staccato: 0.8 };
+    case 'rock':   return { density: 1.2, staccato: 0.7 };
+    case 'edm':    return { density: 1.3, staccato: 0.6 };
+    default:       return { density: 1.0, staccato: 1.0 };
+  }
+}
+
+function buildProject(){
+  const p = getParams();
+  const rawText = $('userText').value.trim();
+  const corpus = CORPORA[p.corpus] || CORPORA.city;
+  const text = rawText || generatePoem(corpus, Math.max(6, Math.round(p.duration / 4)), p.kanaMode);
+  if (!rawText) $('userText').value = text;
+
+  const sylLines = textToSyllableLines(text, p.kanaMode, p.splitWords);
+
+  const melody = generateMelody(sylLines, {
+    root: p.root,
+    mode: p.mode,
+    octave: p.octave,
+    rangeSemis: p.rangeSemis,
+    bpm: p.bpm,
+    lineGapBeats: p.lineGapBeats
+  });
+
+  const ss = styleSettings(p.style);
+  for (const n of melody.notes){
+    n.durBeats = Math.max(0.12, n.durBeats * ss.staccato / Math.sqrt(ss.density));
+  }
+  let t = 0;
+  for (let i = 0; i < melody.notes.length; i++){
+    melody.notes[i].startBeats = t;
+    t += melody.notes[i].durBeats;
+    if (melody.notes[i].line !== melody.notes[i+1]?.line) t += p.lineGapBeats;
+  }
+  melody.totalBeats = t;
+
+  state = {
+    notes: melody.notes,
+    totalBeats: melody.totalBeats,
+    beatSec: 60 / p.bpm,
+    bpm: p.bpm,
+    selected: -1
+  };
+
+  const maxBeats = (p.duration * p.bpm) / 60;
+  if (state.totalBeats > maxBeats){
+    state.notes = state.notes.filter(n => n.startBeats < maxBeats);
+    state.totalBeats = Math.min(state.totalBeats, maxBeats);
+  }
+
+  $('infoNotes').textContent = `Notes: ${state.notes.length}`;
+  $('infoDur').textContent = `Duration: ${(state.totalBeats * state.beatSec).toFixed(1)} s`;
+  $('infoKey').textContent = `${NOTE_NAMES[p.root]} ${p.mode === 'major' ? 'major' : 'minor'} · ${p.bpm} BPM`;
+
+  drawPreview(0);
+  log(`Built: ${state.notes.length} notes, ${sylLines.length} lines, ${(state.totalBeats*state.beatSec).toFixed(1)} s`);
+}
+
+/* --- Generate poem --- */
+$('btnGen').addEventListener('click', ()=>{
+  const p = getParams();
+  const userCorpus = $('userText').value.trim();
+  const baseCorpus = userCorpus || CORPORA[p.corpus] || CORPORA.city;
+  const linesCount = Math.max(4, Math.round(p.duration / 3));
+  const poem = generatePoem(baseCorpus, linesCount, p.kanaMode);
+  $('userText').value = poem;
+  log(`Generated ${linesCount} lines (Markov n=2, corpus=${p.corpus}, format=${p.kanaMode}).`);
+});
+
+$('btnClear').addEventListener('click', ()=>{
+  $('userText').value = '';
+  state.notes = []; state.totalBeats = 0; state.selected = -1;
+  drawPreview(0);
+  $('infoNotes').textContent = 'Notes: 0';
+  $('infoDur').textContent = 'Duration: 0.0 s';
+});
+
+$('btnBuild').addEventListener('click', buildProject);
+$('btnPlay').addEventListener('click', play);
+$('btnStop').addEventListener('click', stopPlayback);
+
+$('btnSave').addEventListener('click', ()=>{
+  if (!state.notes.length){ log('Build the project first.'); return; }
+  // recompute totalBeats in case notes were edited
+  let maxEnd = 0;
+  for (const n of state.notes) maxEnd = Math.max(maxEnd, n.startBeats + n.durBeats);
+  state.totalBeats = Math.max(1, maxEnd);
+  const bytes = writeMidi(state.notes, state.bpm);
+  const blob = new Blob([bytes], {type:'audio/midi'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `song_${Date.now()}.mid`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  log(`Saved: ${bytes.length} bytes, MIDI format 1, PPQ 480.`);
+});
+
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+/* initial demo */
+$('userText').value = generatePoem(CORPORA.city, 8, 'romaji');
+buildProject();
+</script>
+</body>
+</html>
